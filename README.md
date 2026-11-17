@@ -143,13 +143,23 @@ Notes from actually running it:
 - If the GPU falls off the bus: power off ≥60s. Do not loop FLR/SBR, and do
   not write LnkCap.
 
-## Credits
-
-- pearlfortune — stockflow (0001–0015) and cmpunlocker
-- jdowning100 — rejoin16 (0016)
-- NatsumeAi — the .07 route and 0017
-- Wh1stle05 — lineage documentation
-
 "Success" standard used here: the card runs the supervisor workload stably
 under real load for several days — the numbers above are the starting line,
 not the finish.
+
+## Acknowledgments
+
+This write-up exists only because of other people's work. The unlock itself
+is entirely theirs; what is recorded here is one application of it to a
+VBIOS .07 card, plus the traps found on the way. Thank you to:
+
+- **pearlfortune** — [cmpunlocker](https://github.com/pearlfortune/cmpunlocker):
+  the stockflow patch set (0001–0015) behind the compute unlock.
+- **jdowning100** — [cmpunlocker](https://github.com/jdowning100/cmpunlocker):
+  rejoin16 (0016), the PCIe Gen2 patch.
+- **NatsumeAi** — [CMP-90HX-Compute-PCIE2.0-unlock](https://github.com/NatsumeAi/CMP-90HX-Compute-PCIE2.0-unlock):
+  the only public route for VBIOS .07, and 0017.
+- **Wh1stle05** — [cmp90hx](https://github.com/Wh1stle05/cmp90hx):
+  the persistent-unlock recipe and lineage documentation this builds on.
+
+Any errors in this document are the author's, not theirs.
