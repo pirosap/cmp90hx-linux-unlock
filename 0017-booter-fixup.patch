@@ -1,0 +1,240 @@
+--- src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c.pre0017	2026-11-17 14:23:57.742625963 +0000
++++ src/nvidia/src/kernel/gpu/gsp/arch/turing/kernel_gsp_booter_tu102.c	2026-11-17 14:36:09.922996715 +0000
+@@ -403,141 +403,6 @@
+             (featPlmAfter == CMP90_PC_EXACT_PLM_OPEN) &&
+             !bCmp90PcStockRetry)
+         {
+-            /*
+-             * CMP90_STOCKFLOW_REJOIN16: one extra crafted Booter write per
+-             * module load. Measured on CMP 90HX: the GA102 V67 chain
+-             * re-fires only for the FIRST crafted execution that follows an
+-             * FWSEC (FRTS) run in a given boot cycle; later re-executions
+-             * never fire. A userspace driver therefore iterates the
+-             * register table across module reloads, passing one (addr,
+-             * value) pair per load in
+-             * /var/lib/cmpunlocker-rs/rejoin16-next-write.bin as 8 bytes
+-             * little-endian: addr (4) then value (4). Non-fatal throughout.
+-             */
+-            {
+-                NvU8 wrSpec[8];
+-                NV_STATUS specStatus;
+-
+-                portMemSet(wrSpec, 0, sizeof(wrSpec));
+-                specStatus = os_open_and_read_file(
+-                    CMP90_REJOIN16_WRITE_SPEC_PATH, wrSpec, sizeof(wrSpec));
+-                if (specStatus != NV_OK)
+-                {
+-                    NV_PRINTF(LEVEL_ERROR,
+-                        "CMP90_STOCKFLOW_REJOIN16: no write spec at %s "
+-                        "(0x%x); no extra write this load\n",
+-                        CMP90_REJOIN16_WRITE_SPEC_PATH, specStatus);
+-                }
+-                else
+-                {
+-                    NvU32 wrAddr = (NvU32)wrSpec[0] |
+-                                   ((NvU32)wrSpec[1] << 8) |
+-                                   ((NvU32)wrSpec[2] << 16) |
+-                                   ((NvU32)wrSpec[3] << 24);
+-                    NvU32 wrValue = (NvU32)wrSpec[4] |
+-                                    ((NvU32)wrSpec[5] << 8) |
+-                                    ((NvU32)wrSpec[6] << 16) |
+-                                    ((NvU32)wrSpec[7] << 24);
+-                    NvU32 wpr2LoSaved =
+-                        GPU_REG_RD32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_LO);
+-                    NvU32 wpr2HiSaved =
+-                        GPU_REG_RD32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_HI);
+-                    NvU32 readBack = 0;
+-                    NvU32 pollIdx = 0;
+-                    NV_STATUS wrStatus;
+-
+-                    NV_PRINTF(LEVEL_ERROR,
+-                        "CMP90_STOCKFLOW_REJOIN16: spec 0x%08x=0x%08x "
+-                        "wpr2_lo=0x%08x wpr2_hi=0x%08x\n",
+-                        wrAddr, wrValue, wpr2LoSaved, wpr2HiSaved);
+-
+-                    wrStatus = kgspCmp90V67RefillWrite(pGpu, pKernelGsp,
+-                                                       wrAddr, wrValue);
+-                    if (wrStatus != NV_OK)
+-                    {
+-                        NV_PRINTF(LEVEL_ERROR,
+-                            "CMP90_STOCKFLOW_REJOIN16: refill failed "
+-                            "status=0x%x; skipping extra write\n", wrStatus);
+-                    }
+-                    else
+-                    {
+-                        GPU_REG_WR32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_LO,
+-                                     wpr2LoSaved);
+-                        GPU_REG_WR32(pGpu, NV_PFB_PRI_MMU_WPR2_ADDR_HI,
+-                                     wpr2HiSaved);
+-
+-                        if (pKernelGsp->pFwsecUcode != NULL &&
+-                            pKernelGsp->pWprMeta != NULL)
+-                        {
+-                            KernelGspPreparedFwsecCmd *pFwsecCmd =
+-                                portMemAllocNonPaged(
+-                                    sizeof(KernelGspPreparedFwsecCmd));
+-                            if (pFwsecCmd != NULL)
+-                            {
+-                                NV_STATUS fwsecStatus =
+-                                    kgspPrepareForFwsecFrts_HAL(pGpu,
+-                                        pKernelGsp, pKernelGsp->pFwsecUcode,
+-                                        pKernelGsp->pWprMeta->frtsOffset,
+-                                        pFwsecCmd);
+-                                if (fwsecStatus == NV_OK)
+-                                {
+-                                    kflcnReset_HAL(pGpu,
+-                                        staticCast(pKernelGsp, KernelFalcon));
+-                                    fwsecStatus = kgspExecuteFwsec_HAL(pGpu,
+-                                        pKernelGsp, pFwsecCmd);
+-                                }
+-                                portMemFree(pFwsecCmd);
+-                                NV_PRINTF(LEVEL_ERROR,
+-                                    "CMP90_STOCKFLOW_REJOIN16: fwsec "
+-                                    "status=0x%x\n", fwsecStatus);
+-                            }
+-                        }
+-
+-                        wrStatus = kflcnReset_HAL(pGpu,
+-                            staticCast(pKernelSec2, KernelFalcon));
+-                        if (wrStatus == NV_OK)
+-                        {
+-                            NvU32 wrMailbox0 = 0xffffffffU;
+-
+-                            wrStatus = s_executeBooterUcode_TU102(pGpu,
+-                                pKernelGsp, pKernelGsp->pBooterLoadUcode,
+-                                staticCast(pKernelSec2, KernelFalcon),
+-                                mailbox0, mailbox1,
+-                                &wrMailbox0, NULL, NULL, NULL, NULL, NULL);
+-
+-                            /*
+-                             * The chain fires asynchronously while the SEC2
+-                             * falcon keeps running after the early PLM
+-                             * handoff return (~150 ms at cold boot). Poll.
+-                             */
+-                            readBack = GPU_REG_RD32(pGpu, wrAddr);
+-                            for (pollIdx = 0;
+-                                 (pollIdx < 1000) && (readBack != wrValue);
+-                                 pollIdx++)
+-                            {
+-                                osDelay(1);
+-                                readBack = GPU_REG_RD32(pGpu, wrAddr);
+-                            }
+-
+-                            NV_PRINTF(LEVEL_ERROR,
+-                                "CMP90_STOCKFLOW_REJOIN16: write "
+-                                "0x%08x=0x%08x status=0x%x mailbox0=0x%08x "
+-                                "readback=0x%08x polls=%u %s\n",
+-                                wrAddr, wrValue, wrStatus, wrMailbox0,
+-                                readBack, pollIdx,
+-                                (readBack == wrValue) ? "OK" : "NO-EFFECT");
+-                        }
+-                        else
+-                        {
+-                            NV_PRINTF(LEVEL_ERROR,
+-                                "CMP90_STOCKFLOW_REJOIN16: falcon reset "
+-                                "failed status=0x%x\n", wrStatus);
+-                        }
+-                    }
+-                }
+-            }
+-
+-
+             NV_STATUS restoreStatus =
+                 kgspCmp90RestoreStockSignatureForBooter(pGpu, pKernelGsp);
+             NvU32 ss0Before;
+@@ -635,45 +500,66 @@
+     }
+ 
+     /*
+-     * CMP90_STOCKFLOW_REJOIN16 late Gen2 config: once the PCIe privilege
+-     * masks have been opened (XP3G_PLM reads fully open), program the Gen2
+-     * speed path right here - after the stock Booter Load, before GSP-RM
+-     * starts and begins actively managing the link. Userspace writes to
+-     * LINK_CONFIG_0 race GSP link management and intermittently wedge the
+-     * XVE block (card falls off the bus until platform reset); doing it at
+-     * this boot point mirrors where the GA100 cmpunlocker applies the same
+-     * registers on the 170HX.
++     * Late Gen2 config after Booter Load, before GSP-RM starts managing
++     * the link. Same gate as jdowning100: XP3G PLM already open. Do not
++     * wait for gen2-idx to pass the table size — on this card idx stays
++     * at 33 after the ECC fire, which previously skipped this write
++     * on every later load.
+      */
+     if ((status == NV_OK) && bCmp90PcCanary &&
+         (GPU_REG_RD32(pGpu, 0x0008e1b0U) == 0xffffffffU))
+     {
+-        NvU32 misc1 = GPU_REG_RD32(pGpu, 0x0008841cU);
+-        NvU32 cya0;
+-        NvU32 linkCfg;
++        NvU32 vsecBefore, vsecAfter;
++        NvU32 misc1Before, misc1After;
++        NvU32 cya0Before, cya0After;
++        NvU32 plRateBefore, plRateAfter;
++        NvU32 linkCfgBefore, linkCfgAfter;
++
++        vsecBefore = GPU_REG_RD32(pGpu, 0x00088610U);
++        GPU_REG_WR32(pGpu, 0x00088610U,
++                     (vsecBefore & ~(1U << 12)) | (1U << 0));
++        GPU_REG_WR32(pGpu, 0x0008860cU,
++                     GPU_REG_RD32(pGpu, 0x0008860cU) | (1U << 0));
++        vsecAfter = GPU_REG_RD32(pGpu, 0x00088610U);
+ 
++        misc1Before = GPU_REG_RD32(pGpu, 0x0008841cU);
+         GPU_REG_WR32(pGpu, 0x0008841cU,
+-                     (misc1 | (1U << 11) | (1U << 13)) &
++                     (misc1Before | (1U << 11) | (1U << 13)) &
+                          ~((1U << 12) | (1U << 14)));
+-        cya0 = GPU_REG_RD32(pGpu, 0x0008c2c0U);
+-        GPU_REG_WR32(pGpu, 0x0008c2c0U, cya0 & ~(1U << 2));
+-        GPU_REG_WR32(pGpu, 0x0008e120U, 0x00000000U);   /* XP3G_VAL0 */
+-        GPU_REG_WR32(pGpu, 0x0008e110U, 0x00000001U);   /* XP3G_OVR0 */
+-        GPU_REG_WR32(pGpu, 0x0008e12cU, 0x00200000U);   /* XP3G_VAL3 */
+-        GPU_REG_WR32(pGpu, 0x0008e11cU, 0x00000004U);   /* XP3G_OVR3 */
+-        linkCfg = GPU_REG_RD32(pGpu, 0x0008c040U);
++        misc1After = GPU_REG_RD32(pGpu, 0x0008841cU);
++
++        cya0Before = GPU_REG_RD32(pGpu, 0x0008c2c0U);
++        GPU_REG_WR32(pGpu, 0x0008c2c0U, cya0Before & ~(1U << 2));
++        cya0After = GPU_REG_RD32(pGpu, 0x0008c2c0U);
++
++        plRateBefore = GPU_REG_RD32(pGpu, 0x0008c1c0U);
++        GPU_REG_WR32(pGpu, 0x0008c1c0U, plRateBefore | (1U << 18));
++        plRateAfter = GPU_REG_RD32(pGpu, 0x0008c1c0U);
++
++        GPU_REG_WR32(pGpu, 0x0008e120U, 0x00000000U);
++        GPU_REG_WR32(pGpu, 0x0008e110U, 0x00000001U);
++        GPU_REG_WR32(pGpu, 0x0008e12cU, 0x00200000U);
++        GPU_REG_WR32(pGpu, 0x0008e11cU, 0x00000004U);
++
++        linkCfgBefore = GPU_REG_RD32(pGpu, 0x0008c040U);
+         GPU_REG_WR32(pGpu, 0x0008c040U,
+-                     (linkCfg & ~0x000C0000U) | (0x2U << 18));
+-        GPU_REG_WR32(pGpu, 0x0008872cU, 0x00000006U);   /* XVE_LTSSM */
++                     (linkCfgBefore & ~0x000C0000U) | (0x2U << 18));
++        linkCfgAfter = GPU_REG_RD32(pGpu, 0x0008c040U);
++
++        GPU_REG_WR32(pGpu, 0x0008872cU, 0x00000006U);
+ 
+         NV_PRINTF(LEVEL_ERROR,
+-                  "CMP90_STOCKFLOW_REJOIN16: late Gen2 config applied "
+-                  "MISC1=0x%08x CYA0=0x%08x LINKCFG=0x%08x LTSSM=0x%08x "
+-                  "LINKCAP=0x%08x\n",
+-                  GPU_REG_RD32(pGpu, 0x0008841cU),
+-                  GPU_REG_RD32(pGpu, 0x0008c2c0U),
+-                  GPU_REG_RD32(pGpu, 0x0008c040U),
+-                  GPU_REG_RD32(pGpu, 0x0008872cU),
+-                  GPU_REG_RD32(pGpu, 0x00088084U));
++                  "CMP90_GEN2CHAIN: late-config idx=%u "
++                  "VSEC 0x%08x->0x%08x MISC1 0x%08x->0x%08x "
++                  "CYA0 0x%08x->0x%08x PL_RATE 0x%08x->0x%08x "
++                  "LINK_CONFIG_0 0x%08x->0x%08x "
++                  "(skipped LnkCap/LnkCtl2/OPT_GEN23)\n",
++                  nv_cmp90_gen2_idx,
++                  vsecBefore, vsecAfter,
++                  misc1Before, misc1After,
++                  cya0Before, cya0After,
++                  plRateBefore, plRateAfter,
++                  linkCfgBefore, linkCfgAfter);
+     }
+ 
+     return status;
