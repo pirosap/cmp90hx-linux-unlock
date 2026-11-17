@@ -147,6 +147,62 @@ Notes from actually running it:
 under real load for several days — the numbers above are the starting line,
 not the finish.
 
+### 7. Unattended operation (systemd)
+
+The ritual now runs from a systemd unit at every boot, with
+`nvidia-persistenced` ordered after it to hold the power cap. Getting there
+took three traps, all invisible from an interactive shell:
+
+- **The preflight needs an *initialised* card, not just a loaded module.**
+  The consume script's preflight reads the FEAT privilege mask
+  (BAR0 `0x823804`) and aborts with `FEAT not open; compute unlock first`
+  if it reads the locked value `0xffffff8f`. A bare `modprobe nvidia`
+  does **not** open it — the mask opens only when a client first
+  initialises the device. A boot-time unit that merely loads the module
+  fails in seconds. The `ExecStartPre` chain that works:
+
+  ```
+  ExecStartPre=/usr/sbin/modprobe nvidia
+  ExecStartPre=/bin/sleep 10
+  ExecStartPre=/usr/bin/nvidia-smi -L
+  ExecStartPre=-/usr/sbin/modprobe -r nvidia_uvm
+  ```
+
+  After the `nvidia-smi -L`, the preflight reads `0xffffffff` and the
+  consume runs. (The interactive runs never showed this: by the time you
+  run the script by hand, something has always opened the device.)
+
+- **fbcon holds `nvidia_drm`.** On this host a second NVIDIA card (GTX 970)
+  provided the console, and the framebuffer console kept `nvidia_drm` /
+  `nvidia_modeset` loaded, so the ritual's module unload failed instantly
+  (`Module nvidia_drm is in use`). The 90HX needs neither module:
+  blacklist both and rebuild the initramfs; the display card's console
+  falls back to efifb.
+
+- **The power cap evaporates without persistence mode.** `nvidia-smi -pl`
+  reports success, but with persistence mode disabled the driver resets
+  device state when the last client exits, and the limit quietly returns
+  to the 250W default. Run `nvidia-persistenced` (installed from the
+  sample init bundle shipped with the driver) with
+  `After=cmp90hx-gen2-consume.service` and apply the cap from its
+  `ExecStartPost`. It holds the device open, so stop it before any manual
+  ritual run — the same class of blocker as `nvidia_uvm`.
+
+Two behavioural corrections to §6, measured on this machine:
+
+- **A warm reboot re-locks too.** The masks and the Gen2 link state reset
+  on *any* reboot, not only on power cycles. `hammer.sh` alone cannot
+  restore Gen2 from that state (80 retrains, link stuck at Gen1), but a
+  full consume run from the warm-rebooted state works — the ≥60s
+  power-off is only the fallback reset if a run aborts abnormally, not a
+  prerequisite for a clean re-run.
+- **Headless works.** The PRIME X299-DELUXE (BIOS 4401) POSTs and boots
+  with no VGA device at all — Q-Code `AA` — with *Wait for 'F1' If Error*
+  disabled and CSM disabled. The 90HX is PCI class 0302, not VGA, so the
+  1-long-3-short "No VGA detected" beep still sounds, but boot continues.
+  No display crutch card is needed, which is what makes a dual-90HX build
+  in this board's slots practical.
+
 ## Acknowledgments
 
 This write-up exists only because of other people's work. The unlock itself
