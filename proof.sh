@@ -9,7 +9,7 @@ BW=$(awk "BEGIN{printf \"%.1f\", $MC*2*320/8/1000}")
 echo "=== CMP 90HX Linux unlock proof ($(hostname), $(date +%F)) ==="
 echo "GPU    : $(Q name)"
 echo "VBIOS  : $(Q vbios_version)"
-echo "VRAM   : $(Q memory.total) GDDR6X"
+echo "VRAM   : $(Q memory.total)"
 echo "Mem BW : $BW GB/s (theoretical: $MC MHz x2 x 320-bit)"
 echo "Driver : $(Q driver_version) (open kernel module, patched)"
 echo "PCIe   : $SPD x$WID  (= Gen2 x16)"
