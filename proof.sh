@@ -31,4 +31,20 @@ for BDF in $(lspci -D -d 10de:220d | awk '{print $1}'); do
   echo "--- matmul (stock locked FP32 = 0.72 TFLOPS) ---"
   CUDA_VISIBLE_DEVICES=$IDX ~/bench/bin/python ~/bench/matmul.py | grep -i tflops
 done
+# --- peer-to-peer (BAR1), only meaningful with 2+ cards ---
+N=$(lspci -D -d 10de:220d | wc -l)
+if [ "$N" -ge 2 ]; then
+  echo "--- peer-to-peer (BAR1) ---"
+  for M in r w; do
+    echo "topo -p2p $M:"
+    nvidia-smi topo -p2p $M | awk '/^ *GPU[0-9]/'
+  done
+  SM=/usr/local/lib/cmp90hx/bar1_peer_smoke
+  if [ -x "$SM" ]; then
+    echo "SM peer test (direct read/write of peer memory, content-verified):"
+    "$SM" | sed 's/^/  /'
+  else
+    echo "SM peer test: not installed ($SM)"
+  fi
+fi
 echo "======================================================="

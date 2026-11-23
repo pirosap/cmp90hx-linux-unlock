@@ -29,4 +29,11 @@ for bdf in "${BDFS[@]}"; do
 done
 
 echo "=== gen2-consume-all done $(date -Is) rc=$rc ==="
+
+# Optional tail step: BAR1 peer-to-peer (README §9). Session-scoped and
+# self-falling-back; disable with /etc/cmp90hx/no-p2p or CMP90_P2P=0.
+if [[ "$rc" == 0 && -x /usr/local/sbin/cmp90hx-p2p-enable.sh ]]; then
+    /usr/local/sbin/cmp90hx-p2p-enable.sh || echo "WARN: p2p-enable failed (non-fatal)"
+fi
+
 exit "$rc"

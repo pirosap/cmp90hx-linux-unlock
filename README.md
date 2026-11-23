@@ -248,8 +248,103 @@ FP32 13.93 / TF32 33.45 / BF16 48.37 / FP16 63.00 TFLOPS (matmul
 
 One dual-card caveat: peer-to-peer stays off. `nvidia-smi topo -p2p a`
 reports NS in both directions on the stock unlocked driver, so
-multi-GPU work copies through host memory; nothing in this procedure
-changes that.
+multi-GPU work copies through host memory; nothing in §§1–8 changes
+that. §9 adds a separate, session-scoped step that does.
+
+### 9. Peer-to-peer over BAR1 (session-scoped)
+
+The CMP's PCIe peer path is wired to a mailbox transport the card
+cannot use, and the BAR1 P2P HAL dispatch is stubbed out — that is why
+§8's `topo -p2p a` reads NS. The hardware BAR1 path (BAR1 aperture +
+GMMU peer PTEs, the same shape as GH100's PCIe route) is present.
+**iatethelogs/cmp90hx_pwner** patches it back in: patch `0200`
+rewires the BAR1 P2P dispatch to the GH100 implementation and flips
+the P2P defaults to BAR1. The patch, the registry set, the enable
+procedure and the verification test below are all theirs, applied
+verbatim; this section records where it landed on this host.
+
+Upstream ships one monolithic script and no license file, so nothing
+of theirs is vendored here. Fetch the script and cut the two pieces
+out of its heredocs:
+
+```
+curl -LO https://raw.githubusercontent.com/iatethelogs/cmp90hx_pwner/main/cmp90hxpwner.sh
+awk "/<<'EOF_CMP90_BAR1_PATCH'/{f=1; next} /^EOF_CMP90_BAR1_PATCH\$/{f=0} f" \
+    cmp90hxpwner.sh > 0200-cmp90hx-bar1-p2p.patch     # 134 lines
+awk "/<<'EOF_CMP90_BAR1_CUDA'/{f=1; next} /^EOF_CMP90_BAR1_CUDA\$/{f=0} f" \
+    cmp90hxpwner.sh > bar1_peer_smoke.cu              # 136 lines
+```
+
+**Build.** Apply `0200` on top of the §2 + §4 tree (stockflow 0015 +
+0016 + the §4 0017 fixup): the four files it touches do not overlap
+the earlier patches, and `patch -p1 --dry-run` is clean. Build and
+install exactly as in §5. Verify the marker before installing:
+
+```
+strings kernel-open/nvidia.ko | grep -c CMP90_BAR1_P2P_6104303   # 1 = good
+```
+
+**Trap**: `srcversion` does **not** change (in this build it does not
+cover the RM sources — identical before and after `0200`). The marker
+string is the only reliable discriminator between the two builds.
+
+A normal boot is unaffected by the patched module: the §7/§8 ritual
+finishes rc=0, the matmul numbers are unchanged, and `topo -p2p a`
+still reads NS. The patch alone enables nothing; P2P is switched on
+per session, after the ritual, by reloading the module with a
+registry parameter set (upstream's recipe): stop GPU clients and
+`nvidia-persistenced`, unload the stack, set each GPU's IOMMU group
+to `identity`, clear the ACS redirect bits (`ECAP_ACS+0x6`, mask
+`0x000c`) on ACS-capable devices, `insmod` the patched `nvidia.ko`
+with the parameters, then `nvidia-uvm.ko`. On this host the ACS step
+changed exactly the two root ports (`0000:16:00.0`, `0000:64:00.0`,
+`001d -> 0011`). `cmp90hx-p2p-enable.sh` (in this repo) is that
+sequence as a script; its header lists the exact parameters.
+
+**Verification.** `nvidia-smi topo -p2p r` / `w` reporting OK is
+necessary, not sufficient — upstream says so themselves, and the
+patched capability path is exactly the code that prints it. The gate
+used here is their SM test (the `.cu` extracted above, built with
+`nvcc -std=c++14 -O2`): a kernel on each GPU reads a known pattern
+out of the *other* GPU's allocation through the UVA pointer, writes
+its own pattern back, and the owner verifies every word, in both
+directions. Result on this host: `BAR1_SM_PEER_ALL_PASS`.
+
+Measured on this host (2026-11-23):
+
+- The pair is **mixed VBIOS** (.07 + .01) under **different CPU root
+  ports** (PCIEX16_3 via `0000:16:00.0`, PCIEX16_1 via
+  `0000:64:00.0`). Upstream's published pair sits in one segment
+  (`0000:02:00.0` / `0000:03:00.0`); the cross-root-port path —
+  the open question for this board — works.
+- Bandwidth, torch peer copy of 256 MiB × 20: **5.29 GB/s in both
+  directions** (~67% of the Gen2 x16 line rate, 2.5× the 2.09 GB/s
+  host-staged path measured on the stock unlocked driver).
+  Upstream reports ~6.70 GB/s with an SM copy on their same-segment
+  pair; the gap is consistent with the root-port hop and the
+  copy-engine measurement.
+- **BAR1 did not resize.** `resource1` stayed 256 MiB on both cards
+  despite the resizable-BAR parameters, and upstream's own verify
+  gate (BAR1 ≥ 10 GiB) would reject this state — yet the SM test
+  passed full content verification in both directions, so on this
+  platform RM evidently establishes the peer mapping on demand.
+  Recorded as an observation about this host, not as a reason to
+  skip the check elsewhere.
+
+**Automation.** Because the LLM services on this host are
+manual-start, nothing races the enable step, so it appends to the
+unlock flow instead of inserting before a service:
+`cmp90hx-gen2-consume-all.sh` calls `cmp90hx-p2p-enable.sh` at its
+end, only when the ritual returned rc=0. The script gates on the
+topo OK counts *and* the SM test, re-applies the 210 W caps (they
+reset on module unload), and on any failure restores the standard
+module load and exits 0 — P2P is an enhancement, never a boot
+blocker. Opt out with `/etc/cmp90hx/no-p2p` or `CMP90_P2P=0`.
+Installed on this host 2026-11-23: the standalone run passed the
+same evening (41 s end to end, SM test PASS), and on the next
+reboot the chained form ran unattended — ritual rc=0, the tail
+step fired inside the same unit, and the SM test passed in the
+boot journal.
 
 ## Acknowledgments
 
@@ -265,5 +360,8 @@ VBIOS .07 card, plus the traps found on the way. Thank you to:
   the only public route for VBIOS .07, and 0017.
 - **Wh1stle05** — [cmp90hx](https://github.com/Wh1stle05/cmp90hx):
   the persistent-unlock recipe and lineage documentation this builds on.
+- **iatethelogs** — [cmp90hx_pwner](https://github.com/iatethelogs/cmp90hx_pwner):
+  the BAR1 peer-to-peer patch (0200), the enable procedure and the SM
+  verification test behind §9, applied verbatim.
 
 Any errors in this document are the author's, not theirs.
