@@ -203,6 +203,54 @@ Two behavioural corrections to §6, measured on this machine:
   No display crutch card is needed, which is what makes a dual-90HX build
   in this board's slots practical.
 
+### 8. Multi-card: running the ritual per card
+
+With two 90HX cards installed, the §7 unit treats only the *first*
+`10de:220d` in `lspci` order — the consume script's default target. The
+second card keeps whatever link it trained at POST: on this host the
+untreated card came up Gen1 x16 on one boot and Gen1 x8 (downgraded) on
+another, and stayed there until it was given its own full consume +
+hammer run (`CMP90_BDF=0000:65:00.0`, with `nvidia-persistenced`
+stopped first).
+
+The fix is a thin wrapper, `cmp90hx-gen2-consume-all.sh` (in this
+repo): it enumerates every `10de:220d` in `lspci` order and runs the
+proven single-card ritual once per card — consume, then hammer — with
+per-card logs (`/var/log/cmp90hx-gen2-consume-<BDF>.log`,
+`/var/log/cmp90hx-gen2-hammer-<BDF>.log`). Sequential only: the ritual
+reloads the kernel module, so the cards cannot be treated in parallel.
+A consume failure aborts the loop; a hammer failure is a warning.
+
+Wire it into the same unit with a drop-in
+(`/etc/systemd/system/cmp90hx-gen2-consume.service.d/override.conf`),
+keeping the §7 `ExecStartPre` chain:
+
+```
+[Service]
+ExecStart=
+ExecStart=/usr/local/sbin/cmp90hx-gen2-consume-all.sh
+TimeoutStartSec=1800
+```
+
+`TimeoutStartSec` matters: two cards take ~19 minutes, well over the
+900 s the unit previously allowed. With one card installed the wrapper
+reduces to exactly the §6/§7 flow, so single- and multi-card hosts run
+the same unit. `proof.sh` likewise reports per card.
+
+Result on this host (2026-11-23), a mixed-VBIOS pair — .07
+(94.02.74.00.07) in PCIEX16_3 and .01 (94.02.74.00.01) in PCIEX16_1,
+both subsystem 10de:1555: cold boot, the unit finished rc=0, and both
+cards read 5.0 GT/s x16 in sysfs afterwards — including the .01 card
+recovering from its earlier Gen1 x8 state through the wrapper's own
+retrain, no reseat needed. The .01 card's compute unlock measured
+FP32 13.93 / TF32 33.45 / BF16 48.37 / FP16 63.00 TFLOPS (matmul
+@210W), level with the .07 card at the same cap.
+
+One dual-card caveat: peer-to-peer stays off. `nvidia-smi topo -p2p a`
+reports NS in both directions on the stock unlocked driver, so
+multi-GPU work copies through host memory; nothing in this procedure
+changes that.
+
 ## Acknowledgments
 
 This write-up exists only because of other people's work. The unlock itself
