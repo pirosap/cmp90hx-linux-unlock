@@ -2,7 +2,7 @@
 # Enable BAR1 PCIe P2P on the CMP 90HX cards (10de:220d), as a tail step
 # AFTER cmp90hx-gen2-consume-all.sh has succeeded: the privilege masks and
 # the Gen2 link live in the devices and survive the module reload below
-# (proven manually on this host, 2026-11-23: topo r/w OK, SM peer test PASS,
+# (proven manually on llm2, 2026-11-23: topo r/w OK, SM peer test PASS,
 # 5.29 GB/s both directions on a mixed .01/.07 pair under separate root
 # ports). Requires the 0200-patched module installed in MODDIR.
 #
@@ -32,7 +32,12 @@ fallback() {
     modprobe -r nvidia_uvm nvidia_drm nvidia_modeset nvidia_peermem nvidia 2>/dev/null
     modprobe nvidia 2>/dev/null
     modprobe nvidia_uvm 2>/dev/null
-    systemctl start nvidia-persistenced.service 2>/dev/null
+    # v2 2026-11-24: --no-block. A synchronous start from inside the
+    # cmp90hx-gen2-consume.service transaction deadlocks: nvidia-persistenced
+    # is ordered After= that unit, so its start job waits for the very
+    # ExecStart this script runs under (observed 2026-11-24 boot: stuck
+    # ~6 min until a manual stop of the consume unit broke the cycle).
+    systemctl --no-block start nvidia-persistenced.service 2>/dev/null
     exit 0
 }
 
@@ -100,7 +105,8 @@ fi
 [[ "$ok" == 1 ]] || fallback "verification failed (topo / SM test)"
 
 # 7. Restore the runtime state: persistence daemon + per-card power caps.
-systemctl start nvidia-persistenced.service 2>/dev/null
+#    --no-block: same deadlock avoidance as fallback() above.
+systemctl --no-block start nvidia-persistenced.service 2>/dev/null
 for i in "${!BDFS[@]}"; do
     nvidia-smi -i "$i" -pl "$PL" >/dev/null 2>&1
 done

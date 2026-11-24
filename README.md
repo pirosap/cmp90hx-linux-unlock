@@ -251,6 +251,8 @@ reports NS in both directions on the stock unlocked driver, so
 multi-GPU work copies through host memory; nothing in §§1–8 changes
 that. §9 adds a separate, session-scoped step that does.
 
+The per-card walk depth is VBIOS-branched since wrapper v2/v3 — see §10.
+
 ### 9. Peer-to-peer over BAR1 (session-scoped)
 
 The CMP's PCIe peer path is wired to a mailbox transport the card
@@ -345,6 +347,78 @@ same evening (41 s end to end, SM test PASS), and on the next
 reboot the chained form ran unattended — ritual rc=0, the tail
 step fired inside the same unit, and the SM test passed in the
 boot journal.
+
+### 10. VBIOS-branched ritual: the PLM gate, and the persistenced deadlock
+
+The §8 result ran the full 34-cycle walk on both cards (~19 minutes).
+Since the mixed pair's VBIOSes differ, wrapper v2 added a per-card
+branch, decided from the VBIOS string `nvidia-smi` reports at decision
+time: **.01 → a shortened walk; .07, .05, anything else, or
+undecidable → the full walk** (the safe side). The first branched cold
+boot (2026-11-24) failed the short path, and the failure is worth
+recording because the obvious reading of the logs was wrong.
+
+**The gate.** The natural guess — "the late-config landed on the
+wrong card" — was an artifact: consume's late excerpt greps
+`dmesg | tail -3` with no BDF filter, so it shows whichever GPU wrote
+last. The actual mechanism is in 0016's booter tail block: the
+late-config / retrain fires for a GPU only when that GPU's
+`0x00823800` (ECC_PLM) reads `0xffffffff`. The closed state is visible
+in the log as `CMP90 Gen2: skip, ECC_PLM=0xffffff8f` — entry 33's
+before-value. The ".01 needs only two mask writes" recipe writes
+entries 0/1 and never touches entry 33, so on a cold card the gate
+stays shut, the late-config is skipped, and the link stays Gen1.
+**Warm runs mask this completely**: an already-open card passes a
+two-cycle walk trivially, which is how the defect survived an evening
+of warm verification. Two more findings from the same logs: the
+link-speed registers (PL_RATE / LINK_CONFIG_0) are written by the
+cycle walk itself — late-config's only effective write is the VSEC
+clear, plus firing the retrain.
+
+**The fix (v3).** The short walk is now the explicit cycle set
+`0 1 33` — the recipe's two writes plus the gate entry. Consume
+gained `CMP90_CYCLE_SET` (an explicit index list, range-checked,
+rc=2 on garbage) and `CMP90_REQUIRE_GATE=1`: after the walk it reads
+`0x00823800` back, and if it is not `0xffffffff` it exits rc=4
+without attempting late-config or hammer; the wrapper then falls
+back to the full walk immediately instead of discovering the failure
+at verify time. After a successful short run the wrapper still
+verifies (link 5.0 GT/s x16 and FP32 matmul ≥ 10 TFLOPS) and falls
+back on failure, so a wrong branch pick costs only time. The .07
+full path is unchanged.
+
+**The deadlock.** The same boot exposed a systemd deadlock.
+p2p-enable's tail ran a *synchronous* `systemctl start
+nvidia-persistenced` from inside the ritual unit, while
+persistenced's own start job was queued behind the ritual unit's
+activation (its drop-in sets `After=cmp90hx-gen2-consume.service`).
+`systemctl list-jobs` showed the pair — persistenced start
+*waiting*, ritual start *running* — and the boot transaction stalled
+about six minutes, with `multi-user.target` held behind it, until
+the unit was stopped by hand. The GPU-side work was already complete
+and unaffected. Fix: both call sites in p2p-enable now use
+`systemctl --no-block start`; the boot transaction starts
+persistenced after the ritual unit finishes, as its `After=`
+intends, and its `ExecStartPost` applies the 210 W caps.
+
+**Verification.** Warm re-run the same day: the short set opened the
+gate (`[gate] 0x00823800=0xffffffff`), `[late] target-retrain for
+0000:65:00.0` fired, RETRAIN_PASS, VERIFY link 5.0 GT/s x16 + FP32
+15.53 TFLOPS; p2p-enable finished in ~40 s with persistenced active
+and no jobs queued. Cold boot later that day: DECIDE → gate →
+VERIFY PASS for the .01 card with **no fallback**, both cards at
+5.0 GT/s x16, `systemctl list-jobs` empty,
+`is-system-running` = running, total ritual 12 min 11 s. An
+independent read-only re-check confirmed 5/5 items, including the
+installed scripts' md5s against the fix report. One behavioural
+note: cold, both cards' late lines read `RETRAIN_FAIL status=1101`
+followed immediately by `RETRAIN_PASS status=1102 attempt=1` — that
+sequence is the normal every-boot pattern; judge by the measured
+link state, not the first line. Full reports in `reports/`:
+`ritual-branch-report-20261124.md` (the v2 branch),
+`ritual-branch-fix-report-20261124.md` (mechanism, fix, warm
+verification), `cold-boot-verify-20261124.md` (the cold-boot proof
+and its independent re-check).
 
 ## Acknowledgments
 

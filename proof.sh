@@ -29,7 +29,7 @@ for BDF in $(lspci -D -d 10de:220d | awk '{print $1}'); do
   echo "PCIe   : $SPD x$WID  (= Gen$GEN x$WID)"
   echo "Power  : $(Q power.limit) cap / persistence $(Q persistence_mode)"
   echo "--- matmul (stock locked FP32 = 0.72 TFLOPS) ---"
-  CUDA_VISIBLE_DEVICES=$IDX ~/bench/bin/python ~/bench/matmul.py | grep -i tflops
+  CUDA_VISIBLE_DEVICES=$IDX /home/pirosap/bench/bin/python /home/pirosap/bench/matmul.py | grep -i tflops
 done
 # --- peer-to-peer (BAR1), only meaningful with 2+ cards ---
 N=$(lspci -D -d 10de:220d | wc -l)
