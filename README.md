@@ -1,4 +1,4 @@
-# CMP 90HX with VBIOS 94.02.74.00.07 — compute unlock + PCIe Gen2 x16 on Linux
+# CMP 90HX with VBIOS 94.02.74.00.07 — compute unlock + PCIe Gen2 x16 + BAR1 peer-to-peer on Linux
 
 A working record of unlocking a CMP 90HX whose VBIOS is **94.02.74.00.07** — the
 revision that the mainstream tooling (pearlfortune/cmpunlocker) refuses, and for
@@ -10,6 +10,14 @@ Result on this card:
   (8192³ matmul @250W; locked FP32 is 0.72 TFLOPS)
 - **PCIe Gen2 x16**: link at 5.0 GT/s, width x16; host-to-device 6.30 GB/s
   (vs ~3.1 GB/s at Gen1)
+
+With a second card in the host (§8), the same driver also does **BAR1
+peer-to-peer** (§9). On this host's mixed pair — this .07 card plus a
+.01 card, under different CPU root ports — the SM content-verification
+test passes in both directions at **5.29 GB/s** GPU↔GPU, and the
+enable step is chained into the boot ritual. The P2P patch itself is
+iatethelogs/cmp90hx_pwner's, applied verbatim; what §9 records is
+that it holds on the mixed, cross-root-port pair.
 
 ## Environment
 
