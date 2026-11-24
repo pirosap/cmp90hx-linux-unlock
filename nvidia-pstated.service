@@ -1,0 +1,13 @@
+[Unit]
+Description=nvidia-pstated - force low P-state on idle CMP 90HX GPUs
+After=cmp90hx-gen2-consume.service nvidia-persistenced.service
+Wants=cmp90hx-gen2-consume.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/nvidia-pstated
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

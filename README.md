@@ -1,4 +1,4 @@
-# CMP 90HX with VBIOS 94.02.74.00.07 — compute unlock + PCIe Gen2 x16 + BAR1 peer-to-peer on Linux
+# CMP 90HX with VBIOS 94.02.74.00.07 — compute unlock + PCIe Gen2 x16 + BAR1 peer-to-peer + idle-power control on Linux
 
 A working record of unlocking a CMP 90HX whose VBIOS is **94.02.74.00.07** — the
 revision that the mainstream tooling (pearlfortune/cmpunlocker) refuses, and for
@@ -18,6 +18,12 @@ test passes in both directions at **5.29 GB/s** GPU↔GPU, and the
 enable step is chained into the boot ritual. The P2P patch itself is
 iatethelogs/cmp90hx_pwner's, applied verbatim; what §9 records is
 that it holds on the mixed, cross-root-port pair.
+
+§11 covers the remaining wart: idle power. A loaded driver leaves
+each card in P0 with its memory at full clock (~74–89 W per card);
+a third-party P-state daemon brings the proven card to P8 at
+≈19 W idle, with the unlock and the Gen2 link verified unchanged
+across the wake cycle.
 
 ## Environment
 
@@ -459,6 +465,54 @@ pre-adoption state is this repository's previous commit. The
 per-card VERIFY and full-walk fallback stay in place either way,
 so a failed short walk costs boot time, not the boot.
 
+### 11. Idle power: forcing a low P-state
+
+A CMP card at idle is not idle. With the driver loaded and nothing
+running, each card sits in P0 with the GDDR6X at full clock —
+74–89 W per card on this host (≈164 W for the pair), indefinitely.
+The usual levers do not reach it: `-lgc` has no effect, and
+`-lmc 405` is accepted but not honoured (the memory clock stays at
+9501 MHz). Unloading the driver works but is paid for with a full
+ritual re-run at the next boot, so the host's standing policy was
+to shut down when unused.
+
+**sasha0552/nvidia-pstated** attacks the state itself: it watches
+utilisation and temperature (100 ms interval) and forces a low
+performance state (default P8) while the card is idle, restoring
+the high state (default 16) under load, via NVAPI
+(`libnvidia-api.so.1` + `libnvidia-ml.so.1`, both shipped with
+610.43.03). It writes nothing persistent; stopping it returns the
+card to its stock behaviour.
+
+Trial on this host (2026-11-25, the .07 card alone — the .01 card
+was out for cooler servicing), v1.0.9 release binary:
+
+- Baseline: P0, 74.43 W, memory 9501 MHz, 37 °C.
+- Daemon running: P8, memory 405 MHz. One foreground sample read
+  7.67 W; under the systemd service (below) the card instead holds
+  a stable ≈18.9 W across repeated readings, with no process
+  holding the card and the fan stopped. The 7.67 W sample did not
+  reproduce; the gap is unexplained, and the service figure is the
+  one to plan around.
+- Wake verified in the daemon's own log (state 8 → 16 → 8 across a
+  benchmark run), and the unlock is intact on the far side:
+  matmul at the 210 W cap reads FP32 14.30 / TF32 34.08 /
+  BF16 50.19 / FP16 64.15 TFLOPS, link still 5.0 GT/s x16.
+
+Installed as a service (`nvidia-pstated.service`, in this repo):
+runs as root, no `-i` (all GPUs — the second card joins
+automatically when it is reseated), ordered `After` the ritual
+and `nvidia-persistenced`, because the ritual reloads the module
+repeatedly and the daemon must not be holding the card during it.
+
+Status: proven on one card. The dual-card run and behaviour under
+a loaded inference server are still to be checked after the .01
+card's reseat (2026-11-26). If the pair behaves like the single
+card, host idle falls from ≈164 W to the ≈38 W class. Rollback is
+`systemctl disable --now nvidia-pstated`; the daemon also restores
+the high state on exit. Full record:
+`reports/pstated-trial-20261125.md`.
+
 ## Acknowledgments
 
 This write-up exists only because of other people's work. The unlock itself
@@ -476,5 +530,7 @@ VBIOS .07 card, plus the traps found on the way. Thank you to:
 - **iatethelogs** — [cmp90hx_pwner](https://github.com/iatethelogs/cmp90hx_pwner):
   the BAR1 peer-to-peer patch (0200), the enable procedure and the SM
   verification test behind §9, applied verbatim.
+- **sasha0552** — [nvidia-pstated](https://github.com/sasha0552/nvidia-pstated):
+  the P-state daemon behind §11's idle-power result.
 
 Any errors in this document are the author's, not theirs.
