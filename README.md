@@ -362,7 +362,8 @@ The §8 result ran the full 34-cycle walk on both cards (~19 minutes).
 Since the mixed pair's VBIOSes differ, wrapper v2 added a per-card
 branch, decided from the VBIOS string `nvidia-smi` reports at decision
 time: **.01 → a shortened walk; .07, .05, anything else, or
-undecidable → the full walk** (the safe side). The first branched cold
+undecidable → the full walk** (the safe side; .07 joined the short
+side later the same day — see the end of this section). The first branched cold
 boot (2026-11-24) failed the short path, and the failure is worth
 recording because the obvious reading of the logs was wrong.
 
@@ -427,6 +428,36 @@ link state, not the first line. Full reports in `reports/`:
 `ritual-branch-fix-report-20261124.md` (mechanism, fix, warm
 verification), `cold-boot-verify-20261124.md` (the cold-boot proof
 and its independent re-check).
+
+**The .07 short path — one-shot trial and adoption (2026-11-24).**
+The v3 short set is not .01-specific: it is the recipe's two writes
+plus the gate entry, and the open question was only whether the .07
+card's gate opens on it cold. That was tried exactly once, under a
+one-shot flag: with `/etc/cmp90hx/try-short-07` present, `decide()`
+returned short for .07, and the flag was consumed at decision time
+(dry runs did not consume it), so the trial could not silently
+repeat. The v3 safety nets applied unchanged — gate closed → rc=4 →
+immediate full walk; VERIFY failure → full-walk fallback.
+
+The trial ran on the cold boot of 2026-11-24 23:56, in a
+single-card configuration (the .01 card was out of the host for
+cooler servicing; no display GPU fitted). Result: VERIFY passed at
+FP32 15.75 TFLOPS (TF32 35.37 / BF16 54.70 / FP16 67.89),
+`OK bdf=0000:17:00.0 short path verified`, no gate failure, no
+fallback, ritual rc=0. The flag gate was removed the same night:
+`decide()` now returns short for .07 unconditionally, mirroring
+.01, and a dry run confirms the branch fires with no flag present.
+Full record: `reports/short07-trial-20261124.md`.
+
+One status caveat, stated plainly: the .07 short path is proven on
+a cold boot of the .07 card alone. The first dual-card cold boot
+with *both* cards on short paths is still to come — it rides the
+.01 card's reseat after its cooler service. If that configuration
+shows problems, this adoption is rolled back: the host keeps the
+trial build as `cmp90hx-gen2-consume-all.sh.trial-bak`, and the
+pre-adoption state is this repository's previous commit. The
+per-card VERIFY and full-walk fallback stay in place either way,
+so a failed short walk costs boot time, not the boot.
 
 ## Acknowledgments
 

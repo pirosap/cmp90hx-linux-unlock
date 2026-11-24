@@ -79,6 +79,9 @@ decide() {
         verdict="full";  why="VBIOS undecidable -> full walk (safe side)"
     elif [[ "$ver" =~ ^94\.02\.74\.00\.01$ ]]; then
         verdict="short"; why="VBIOS .01 -> short walk (cycle-set '${SHORT_SET}': 2 recipe writes + PLM gate entry 33)"
+    elif [[ "$ver" =~ ^94\.02\.74\.00\.07$ ]]; then
+        # .07 short path adopted 2026-11-24: one-shot trial PASSED (VERIFY FP32 15.75 TFLOPS, no fallback)
+        verdict="short"; why="VBIOS .07 -> short walk (cycle-set '${SHORT_SET}': 2 recipe writes + PLM gate entry 33)"
     else
         verdict="full";  why="VBIOS ${ver} -> full walk"
     fi
