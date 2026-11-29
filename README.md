@@ -513,6 +513,13 @@ card, host idle falls from ≈164 W to the ≈38 W class. Rollback is
 the high state on exit. Full record:
 `reports/pstated-trial-20261125.md`.
 
+## Local LLM benchmarks on the unlocked pair
+
+The unlocked pair's day job is local LLM inference. Measured on the
+dual-card host (2x CMP 90HX 10 GB, each at PCIe Gen2 x16):
+
+![Local LLM benchmarks on 2x CMP 90HX](llm2-benchmark-summary-public.png)
+
 ## Acknowledgments
 
 This write-up exists only because of other people's work. The unlock itself
