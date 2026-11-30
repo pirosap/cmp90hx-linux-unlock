@@ -349,6 +349,23 @@ Measured on this host (2026-11-23):
 
 **Correction (2026-11-30).** The BAR1 observation in this section is wrong. Both cards advertise a Physical Resizable BAR, and BAR1's current size is 16 GiB: `resource1` spans 16 GiB on both cards (e.g. 0x0000010000000000–0x00000103ffffffff on 0000:17:00.0), as `sudo lspci -vv` confirms. The 256 MiB state was real but transient: the firmware assigns BAR1 at its 256 MiB default at boot, and the NVIDIA driver resizes it to 16 GiB at module load (kernel log at t≈241 s: "BAR 1 [mem size 0x10000000 …] releasing", then "[mem 0x10000000000–0x103ffffffff] assigned", on both cards) — the §9 reading is consistent with that pre-resize state. The upstream verify gate (BAR1 ≥ 10 GiB) is therefore satisfied on this host, and the SM test's pass needs no on-demand-mapping explanation. The P2P measurements above are unaffected.
 
+**Span verification (2026-12-01).** The SM test above moves 16 KiB:
+it proves the peer path is open, not that the whole window works.
+`bar1_span_test.cu` (this repo; `proof.sh` runs it when installed at
+`/usr/local/lib/cmp90hx/bar1_span_test`) verifies the span: each GPU
+allocates 9 GiB in the peer's VRAM, writes 64 KiB pattern blocks at a
+64 MiB stride across the span, then reads them back through the peer
+mapping and checks every word. Writing and verifying are separate
+phases, so a hole in the window — or two offsets aliasing to the
+same physical location — fails the test. Result on this host:
+`BAR1_SPAN_PEER_ALL_PASS` (145 blocks per direction, no mismatches).
+The capture below shows the chain on both cards: the Resizable BAR
+capability (`BAR 1: current size: 16GB, supported: 64MB … 16GB`),
+the driver's 16 GiB assignment in the kernel log, and `proof.sh`
+passing with the span test included.
+
+![BAR1 span proof — lspci, dmesg, and proof.sh with the span test](reports/bar1-span-proof-2026-12-01.png)
+
 **Automation.** Because the LLM services on this host are
 manual-start, nothing races the enable step, so it appends to the
 unlock flow instead of inserting before a service:

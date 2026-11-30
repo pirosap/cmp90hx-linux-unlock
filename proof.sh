@@ -46,5 +46,12 @@ if [ "$N" -ge 2 ]; then
   else
     echo "SM peer test: not installed ($SM)"
   fi
+  SP=/usr/local/lib/cmp90hx/bar1_span_test
+  if [ -x "$SP" ]; then
+    echo "SM peer span test (strided write/read across the peer VRAM span, content-verified):"
+    "$SP" | sed 's/^/  /'
+  else
+    echo "SM peer span test: not installed ($SP)"
+  fi
 fi
 echo "======================================================="
