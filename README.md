@@ -347,6 +347,8 @@ Measured on this host (2026-11-23):
   Recorded as an observation about this host, not as a reason to
   skip the check elsewhere.
 
+**Correction (2026-11-30).** The BAR1 observation in this section is wrong. Both cards advertise a Physical Resizable BAR, and BAR1's current size is 16 GiB: `resource1` spans 16 GiB on both cards (e.g. 0x0000010000000000–0x00000103ffffffff on 0000:17:00.0), as `sudo lspci -vv` confirms. The 256 MiB figure matches what `nvidia-smi` reports as BAR1 memory usage — a driver accounting number, not the aperture. The upstream verify gate (BAR1 ≥ 10 GiB) is therefore satisfied on this host, and the SM test's pass needs no on-demand-mapping explanation. The P2P measurements above are unaffected.
+
 **Automation.** Because the LLM services on this host are
 manual-start, nothing races the enable step, so it appends to the
 unlock flow instead of inserting before a service:
