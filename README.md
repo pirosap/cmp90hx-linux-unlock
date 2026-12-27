@@ -31,6 +31,7 @@ across the wake cycle.
 |---|---|
 | Card | CMP 90HX (GA102, 10GB GDDR6X), VBIOS 94.02.74.00.07, DevID 10de:220d, Subsys 10de:1555 |
 | Host | ASUS PRIME X299-DELUXE, Core i9-7960X |
+| RAM | 192GB DDR4-2400 |
 | OS | Ubuntu Server 24.04.5 LTS |
 | Kernel | **6.8.0-149-generic, held** (`apt-mark hold`) — modules are built per-kernel |
 | Compiler | gcc 13.3 (the READMEs mention gcc-14; Ubuntu's 6.8 kernel is gcc-13-built and 13 works) |
